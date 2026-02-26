@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="utf-8">
+  <title>VR Villa Teleport Final Polish</title>
+  <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+
+  <script>
+    AFRAME.registerComponent('teleport-waypoint', {
+      schema: {
+        target: { type: 'vec3' },
+        label: { type: 'string' },
+        distanceLimit: { type: 'number', default: 8 },
+        scaleFactor: { type: 'number', default: 1 }
+      },
+
+      init: function () {
+        this.rig = document.querySelector('#cameraRig');
+        this.camera = document.querySelector('a-camera');
+
+        this.mesh = this.el.querySelector('.ring-mesh');
+        this.progress = this.el.querySelector('.ring-progress');
+        this.label = this.el.querySelector('.ring-label');
+
+        this.isHovering = false;
+        this.hoverStartTime = 0;
+        this.teleportTriggered = false;
+        this.leaveTimeout = null;
+
+        this.minOpacity = 0.08;
+        this.currentOpacity = this.minOpacity;
+
+        this.baseScale = 0.7 * this.data.scaleFactor;
+        this.hoverScale = 0.8 * this.data.scaleFactor;
+        this.currentScale = this.baseScale;
+
+        this.mesh.object3D.scale.set(
+          this.baseScale,
+          this.baseScale,
+          this.baseScale
+        );
+
+        [this.mesh, this.progress].forEach(el => {
+          const m = el.getObject3D('mesh')?.material;
+          if (m) {
+            m.transparent = true;
+            m.depthWrite = false;
+            m.side = THREE.DoubleSide;
+          }
+        });
+
+        this.performTeleport = () => {
+          this.rig.setAttribute('position', this.data.target);
+          this.isHovering = false;
+          this.teleportTriggered = true;
+          this.progress.setAttribute('theta-length', 0);
+          this.label.setAttribute('visible', false);
+          this.mesh.setAttribute('material', 'emissiveIntensity', 0);
+        };
+
+        this.el.addEventListener('mouseenter', () => {
+          if (this.leaveTimeout) {
+            clearTimeout(this.leaveTimeout);
+            this.leaveTimeout = null;
+          }
+          if (this.isHovering) return;
+
+          this.isHovering = true;
+          this.teleportTriggered = false;
+          this.hoverStartTime = Date.now();
+          this.label.setAttribute('visible', true);
+          this.mesh.setAttribute('material', 'emissiveIntensity', 0.8);
+        });
+
+        this.el.addEventListener('mouseleave', () => {
+          this.leaveTimeout = setTimeout(() => {
+            this.isHovering = false;
+            this.teleportTriggered = false;
+            this.label.setAttribute('visible', false);
+            this.mesh.setAttribute('material', 'emissiveIntensity', 0);
+            this.progress.setAttribute('theta-length', 0);
+          }, 100);
+        });
+
+        this.el.addEventListener('click', () => {
+          this.performTeleport();
+        });
+      },
+
+      tick: function () {
+        if (!this.camera) return;
+
+        const camPos = this.camera.object3D.getWorldPosition(new THREE.Vector3());
+        const ringPos = this.el.object3D.getWorldPosition(new THREE.Vector3());
+        camPos.y = 0;
+        ringPos.y = 0;
+
+        const dist = camPos.distanceTo(ringPos);
+
+        let targetOpacity = this.minOpacity;
+        let targetScale = this.baseScale;
+
+        if (dist <= this.data.distanceLimit) {
+          if (this.isHovering) {
+            targetOpacity = 1.0;
+            targetScale = this.hoverScale;
+          } else {
+            targetOpacity = 0.45;
+          }
+        }
+
+        const lerp = 0.12;
+        this.currentOpacity += (targetOpacity - this.currentOpacity) * lerp;
+        this.currentScale += (targetScale - this.currentScale) * lerp;
+
+        const meshObj = this.mesh.getObject3D('mesh');
+        const progObj = this.progress.getObject3D('mesh');
+
+        if (meshObj) meshObj.material.opacity = this.currentOpacity;
+        if (progObj) progObj.material.opacity = this.currentOpacity;
+
+        this.mesh.object3D.scale.set(
+          this.currentScale,
+          this.currentScale,
+          this.currentScale
+        );
+
+        if (this.isHovering) {
+          const elapsed = Date.now() - this.hoverStartTime;
+          const deg = Math.min((elapsed / 2000) * 360, 360);
+          this.progress.setAttribute('theta-length', deg);
+          this.label.object3D.lookAt(this.camera.object3D.position);
+
+          if (elapsed >= 2000 && !this.teleportTriggered) {
+            this.performTeleport();
+          }
+        }
+      }
+    });
+  </script>
+</head>
+
+<body style="background-color:#000;">
+  <a-scene background="color:#ECECEC">
+
+    <a-entity id="cameraRig" position="0 0 0" rotation="0 90 0">
+      <a-camera position="0 0.9 0" look-controls="pointerLockEnabled:false">
+
+        <a-cursor id="gazeCursor" fuse="true" fuse-timeout="2000"
+          raycaster="objects: .clickable; far: 30; interval: 100"
+          geometry="primitive: ring; radiusInner: 0.005; radiusOuter: 0.010"
+          material="color: white; shader: flat; opacity: 0.85; depthTest: false; depthWrite: false">
+        </a-cursor>
+
+        <a-cursor raycaster="objects:.clickable;far:30" cursor="rayOrigin:mouse" visible="false">
+        </a-cursor>
+      </a-camera>
+
+      <a-entity laser-controls="hand:right" raycaster="objects:.clickable;far:30" cursor line="color:#00e5ff">
+      </a-entity>
+    </a-entity>
+
+    <a-entity gltf-model="url(villa_clean.glb)"></a-entity>
+    <a-light type="ambient" intensity="0.8"></a-light>
+    <a-light type="directional" position="-1 10 5" intensity="0.6"></a-light>
+
+    <!-- TELEPORT ENTITIES (UNCHANGED STRUCTURE, FIXED BEHAVIOR) -->
+
+    <!-- Hallway -->
+    <a-entity position="-8.219 0.2 -0.694" teleport-waypoint="target:-8.219 0.2 -0.694;label:Hallway">
+      <a-circle class="clickable" radius="0.6" rotation="-90 0 0" material="visible:false"></a-circle>
+      <a-torus class="ring-mesh clickable" radius="0.4" radius-tubular="0.02" rotation="90 0 0"
+        material="color:#00e5ff;metalness:0.6;roughness:0.2;transparent:true;opacity:0.01"></a-torus>
+      <a-ring class="ring-progress" radius-inner="0.35" radius-outer="0.38" rotation="-90 0 0" position="0 0.08 0"
+        theta-start="90" theta-length="0"
+        material="shader:flat;color:white;side:double;transparent:true;opacity:0.01"></a-ring>
+      <a-text class="ring-label" value="Bedroom" align="center" anchor="center" width="4" position="0 1.2 0"
+        visible="false"
+        material="shader: flat; color: white; side: double; depthTest: false; depthWrite: false">></a-text>
+    </a-entity>
+
+    <!-- Bedroom -->
+    <a-entity position="-5.000 0.2 -0.145" teleport-waypoint="target:-5.000 0.2 -0.145;label:Bedroom">
+      <a-circle class="clickable" radius="0.6" rotation="-90 0 0" material="visible:false"></a-circle>
+      <a-torus class="ring-mesh clickable" radius="0.4" radius-tubular="0.02" rotation="90 0 0"
+        material="color:#00e5ff;metalness:0.6;roughness:0.2;transparent:true;opacity:0.01"></a-torus>
+      <a-ring class="ring-progress" radius-inner="0.35" radius-outer="0.38" rotation="-90 0 0" position="0 0.08 0"
+        theta-start="90" theta-length="0"
+        material="shader:flat;color:white;side:double;transparent:true;opacity:0.01"></a-ring>
+      <a-text class="ring-label" value="Bedroom" align="center" anchor="center" width="4" position="0 1.2 0"
+        visible="false"
+        material="shader: flat; color: white; side: double; depthTest: false; depthWrite: false">></a-text>
+    </a-entity>
+
+    <!-- Bedroom 2 -->
+    <a-entity position="-8.219 0.2 0.596" teleport-waypoint="target:-8.219 0.2 0.596;label:Bedroom 2">
+      <a-circle class="clickable" radius="0.6" rotation="-90 0 0" material="visible:false"></a-circle>
+      <a-torus class="ring-mesh clickable" radius="0.4" radius-tubular="0.02" rotation="90 0 0"
+        material="color:#00e5ff;metalness:0.6;roughness:0.2;transparent:true;opacity:0.01"></a-torus>
+      <a-ring class="ring-progress" radius-inner="0.35" radius-outer="0.38" rotation="-90 0 0" position="0 0.08 0"
+        theta-start="90" theta-length="0"
+        material="shader:flat;color:white;side:double;transparent:true;opacity:0.01"></a-ring>
+      <a-text class="ring-label" value="Bedroom 2" align="center" anchor="center" width="4" position="0 1.2 0"
+        visible="false"
+        material="shader: flat; color: white; side: double; depthTest: false; depthWrite: false">"></a-text>
+    </a-entity>
+
+    <!-- Main Entrance -->
+    <a-entity position="1.07562 0.2 -1.73262" teleport-waypoint="target:1.07562 0.2 -1.73262;label:Main Entrance">
+      <a-circle class="clickable" radius="0.6" rotation="-90 0 0" material="visible:false"></a-circle>
+      <a-torus class="ring-mesh clickable" radius="0.4" radius-tubular="0.02" rotation="90 0 0"
+        material="color:#00e5ff;metalness:0.6;roughness:0.2;transparent:true;opacity:0.01"></a-torus>
+      <a-ring class="ring-progress" radius-inner="0.35" radius-outer="0.38" rotation="-90 0 0" position="0 0.08 0"
+        theta-start="90" theta-length="0"
+        material="shader:flat;color:white;side:double;transparent:true;opacity:0.01"></a-ring>
+      <a-text class="ring-label" value="Main Entrance" align="center" anchor="center" width="4" position="0 1.2 0"
+        visible="false"
+        material="shader: flat; color: white; side: double; depthTest: false; depthWrite: false">></a-text>
+    </a-entity>
+
+    <!-- Steps -->
+    <a-entity position="-1.6202 0.95 1.91852"
+      teleport-waypoint="target:-1.6202 1.4 1.91852;label:Steps;scaleFactor:0.7">
+      <a-sphere class="clickable" radius="0.6" material="visible:false"></a-sphere>
+      <a-torus class="ring-mesh clickable" radius="0.5" radius-tubular="0.05" rotation="90 0 0"
+        material="color:#00e5ff;metalness:0.6;roughness:0.2;transparent:true;opacity:0.01"></a-torus>
+      <a-ring class="ring-progress" radius-inner="0.18" radius-outer="0.20" rotation="-90 0 0" position="0 0.08 0"
+        theta-start="90" theta-length="0"
+        material="shader:flat;color:white;side:double;transparent:true;opacity:0.01"></a-ring>
+      <a-text class="ring-label" value="Steps" align="center" anchor="center" width="4" position="0 1.2 0"
+        visible="false"
+        material="shader: flat; color: white; side: double; depthTest: false; depthWrite: false">></a-text>
+    </a-entity>
+
+    <!-- Steps Top -->
+    <a-entity position="0.080 2.55 0.867" teleport-waypoint="target:0.080 3.0 0.867;label:Steps Top;scaleFactor:0.7">
+      <a-sphere class="clickable" radius="0.6" material="visible:false"></a-sphere>
+      <a-torus class="ring-mesh clickable" radius="0.5" radius-tubular="0.05" rotation="90 0 0"
+        material="color:#00e5ff;metalness:0.6;roughness:0.2;transparent:true;opacity:0.01"></a-torus>
+      <a-ring class="ring-progress" radius-inner="0.18" radius-outer="0.20" rotation="-90 0 0" position="0 0.08 0"
+        theta-start="90" theta-length="0"
+        material="shader:flat;color:white;side:double;transparent:true;opacity:0.01"></a-ring>
+      <a-text class="ring-label" value="Steps Top" align="center" anchor="center" width="4" position="0 1.2 0"
+        visible="false"
+        material="shader: flat; color: white; side: double; depthTest: false; depthWrite: false">></a-text>
+    </a-entity>
+
+    <!-- Terrace -->
+    <a-entity position="-3.085 3.1 1.187" teleport-waypoint="target:-3.085 3.037 1.187;label:Terrace">
+      <a-circle class="clickable" radius="0.6" rotation="-90 0 0" material="visible:false"></a-circle>
+      <a-torus class="ring-mesh clickable" radius="0.4" radius-tubular="0.02" rotation="90 0 0"
+        material="color:#00e5ff;metalness:0.6;roughness:0.2;transparent:true;opacity:0.01"></a-torus>
+      <a-ring class="ring-progress" radius-inner="0.35" radius-outer="0.38" rotation="-90 0 0" position="0 0.08 0"
+        theta-start="90" theta-length="0"
+        material="shader:flat;color:white;side:double;transparent:true;opacity:0.01"></a-ring>
+      <a-text class="ring-label" value="Terrace" align="center" anchor="center" width="4" position="0 1.2 0"
+        visible="false"
+        material="shader: flat; color: white; side: double; depthTest: false; depthWrite: false">></a-text>
+    </a-entity>
+
+    <!-- Bedroom 3 -->
+    <a-entity position="-2.455 3.1 -2.270" teleport-waypoint="target:-2.455 3.037 -2.270;label:Bedroom 3">
+      <a-circle class="clickable" radius="0.6" rotation="-90 0 0" material="visible:false"></a-circle>
+      <a-torus class="ring-mesh clickable" radius="0.4" radius-tubular="0.02" rotation="90 0 0"
+        material="color:#00e5ff;metalness:0.6;roughness:0.2;transparent:true;opacity:0.01"></a-torus>
+      <a-ring class="ring-progress" radius-inner="0.35" radius-outer="0.38" rotation="-90 0 0" position="0 0.08 0"
+        theta-start="90" theta-length="0"
+        material="shader:flat;color:white;side:double;transparent:true;opacity:0.01"></a-ring>
+      <a-text class="ring-label" value="Bedroom 3" align="center" anchor="center" width="4" position="0 1.2 0"
+        visible="false"
+        material="shader: flat; color: white; side: double; depthTest: false; depthWrite: false">></a-text>
+    </a-entity>
+
+    <!-- Terrace 2 -->
+    <a-entity position="-5.969 3.1 1.343" teleport-waypoint="target:-5.969 3.037 1.343;label:Terrace 2">
+      <a-circle class="clickable" radius="0.6" rotation="-90 0 0" material="visible:false"></a-circle>
+      <a-torus class="ring-mesh clickable" radius="0.4" radius-tubular="0.02" rotation="90 0 0"
+        material="color:#00e5ff;metalness:0.6;roughness:0.2;transparent:true;opacity:0.01"></a-torus>
+      <a-ring class="ring-progress" radius-inner="0.35" radius-outer="0.38" rotation="-90 0 0" position="0 0.08 0"
+        theta-start="90" theta-length="0"
+        material="shader:flat;color:white;side:double;transparent:true;opacity:0.01"></a-ring>
+      <a-text class="ring-label" value="Terrace 2" align="center" anchor="center" width="4" position="0 1.2 0"
+        visible="false"
+        material="shader: flat; color: white; side: double; depthTest: false; depthWrite: false">></a-text>
+    </a-entity>
+
+  </a-scene>
+</body>
+
+</html>
